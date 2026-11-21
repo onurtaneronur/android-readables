@@ -1,0 +1,42 @@
+# Adapted Classics for Android
+
+A native Android reader for [adapted-classics.webloyt.cloud](https://adapted-classics.webloyt.cloud):
+public-domain books shown next to a modern adaptation for language learners.
+
+The app reads the website directly, so new books and chapters appear without an app update.
+
+## Features
+
+- Library of books (from the site's front page), with level and language tags
+- Book page with "Continue reading", the edition notes and spelling guide, and the full contents
+- Reader with **Original / Adaptation / Both** switch; side-by-side columns on tablets and in landscape
+- Tap an underlined word to see its explanation; the chapter's word list is at the end
+- Adjustable text size, light and dark themes
+- Reading progress, read-chapter ticks, and "Download for offline reading"
+- Every page opened is saved on the device and works offline
+
+## Build
+
+Every push runs **Build APK** in GitHub Actions. Download `adapted-classics-debug-apk`
+from the run's Artifacts and install it on your phone (allow installs from unknown sources).
+
+Locally, with Android Studio or the Android SDK installed:
+
+```
+./gradlew assembleDebug
+```
+
+The APK is written to `app/build/outputs/apk/debug/app-debug.apk`.
+
+## How the site is read
+
+`SiteParser` turns the site's HTML into models:
+
+| Page | Selectors |
+|---|---|
+| `index.html` | `article.card` → `h3`, `.author`, `.tags li`, link |
+| `<book>/index.html` | `header.book-head`, `section.about`, `table.spelling`, `ol.toc a` |
+| `<book>/chapter-NNN.html` | `.pair` → `.orig` / `.adapt`; `.w` + `.tip` glosses; `aside.words .word` |
+
+Keep these class names when adding books to the site and the app will pick them up.
+A chapter that returns 404 is shown as "Not published yet".

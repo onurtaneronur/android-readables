@@ -16,6 +16,17 @@ android {
         versionName = "1.0"
     }
 
+    // A fixed debug key, kept in the repo, so every build can be installed over the previous one.
+    // (Each CI machine would otherwise sign with its own random key and Android would refuse the update.)
+    signingConfigs {
+        getByName("debug") {
+            storeFile = file("debug.keystore")
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false

@@ -41,6 +41,8 @@ data class ChapterRef(val num: String, val title: String, val url: String)
 /** One chapter: original and adaptation, paragraph by paragraph, plus its word list. */
 data class Chapter(
     val url: String,
+    /** BCP 47 tag from the page's <html lang>, used to pick the reading voice. */
+    val language: String,
     val kicker: String,
     val num: String,
     val title: String,

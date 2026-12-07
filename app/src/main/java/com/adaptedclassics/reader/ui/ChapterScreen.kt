@@ -1,6 +1,8 @@
 package com.adaptedclassics.reader.ui
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -18,10 +20,14 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -39,6 +45,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -49,6 +56,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.path
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.LinkInteractionListener
@@ -100,6 +111,9 @@ fun ChapterScreen(
     var scale by remember { mutableFloatStateOf(prefs.fontScale) }
     var openGloss by remember { mutableStateOf<Gloss?>(null) }
     val listState = remember(index) { LazyListState() }
+    val context = LocalContext.current
+    val narrator = remember { Narrator(context, prefs.speechRate) }
+    DisposableEffect(narrator) { onDispose { narrator.shutdown() } }
 
     LaunchedEffect(bookUrl, index, attempt) {
         state = ChapterLoad.Loading
@@ -121,6 +135,19 @@ fun ChapterScreen(
         }
     }
 
+    val loaded = (state as? ChapterLoad.Ready)?.chapter
+    LaunchedEffect(loaded, mode) {
+        if (loaded == null) {
+            narrator.stop()
+        } else {
+            narrator.load(loaded.pairs.map { it.spokenText(mode) }, loaded.language)
+        }
+    }
+    LaunchedEffect(narrator.current, narrator.speaking) {
+        // Item 0 is the chapter heading; paragraph i is item i + 1.
+        if (narrator.speaking && narrator.current >= 0) listState.animateScrollToItem(narrator.current + 1)
+    }
+
     val book = when (val s = state) {
         is ChapterLoad.Ready -> s.book
         is ChapterLoad.NotPublished -> s.book
@@ -131,6 +158,7 @@ fun ChapterScreen(
     val hasNext = book != null && index < book.chapters.lastIndex
 
     Scaffold(
+        bottomBar = { if (loaded != null) ReadAloudBar(narrator, onRate = { prefs.speechRate = it }) },
         topBar = {
             TopAppBar(
                 title = {
@@ -187,6 +215,8 @@ fun ChapterScreen(
                 onPrev = { onGoTo(index - 1) },
                 onNext = { onGoTo(index + 1) },
                 onGloss = { openGloss = it },
+                reading = narrator.current,
+                onReadFrom = { narrator.play(it) },
             )
         }
     }
@@ -233,6 +263,8 @@ private fun ChapterBody(
     onPrev: () -> Unit,
     onNext: () -> Unit,
     onGloss: (Gloss) -> Unit,
+    reading: Int,
+    onReadFrom: (Int) -> Unit,
 ) {
     val reader = LocalReaderColors.current
     BoxWithConstraints(Modifier.fillMaxWidth()) {
@@ -279,8 +311,13 @@ private fun ChapterBody(
                 }
             }
 
-            items(chapter.pairs) { pair ->
-                PairView(pair, mode, wide, scale, onGloss, Modifier.widthIn(max = maxContent).fillMaxWidth())
+            itemsIndexed(chapter.pairs) { i, pair ->
+                PairView(
+                    pair, mode, wide, scale, onGloss,
+                    highlighted = i == reading,
+                    onLongPress = { onReadFrom(i) },
+                    modifier = Modifier.widthIn(max = maxContent).fillMaxWidth(),
+                )
             }
 
             if (chapter.words.isNotEmpty()) {
@@ -350,6 +387,7 @@ private fun Legend(color: Color, label: String) {
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun PairView(
     pair: ParagraphPair,
@@ -357,9 +395,32 @@ private fun PairView(
     wide: Boolean,
     scale: Float,
     onGloss: (Gloss) -> Unit,
+    highlighted: Boolean,
+    onLongPress: () -> Unit,
     modifier: Modifier,
 ) {
     val reader = LocalReaderColors.current
+    val shape = RoundedCornerShape(8.dp)
+    Box(
+        modifier
+            .background(if (highlighted) MaterialTheme.colorScheme.surfaceContainerHigh else Color.Transparent, shape)
+            .combinedClickable(onClick = {}, onLongClick = onLongPress, onLongClickLabel = "Read aloud from here")
+            .padding(6.dp),
+    ) {
+        PairContent(pair, mode, wide, scale, onGloss, reader, Modifier.fillMaxWidth())
+    }
+}
+
+@Composable
+private fun PairContent(
+    pair: ParagraphPair,
+    mode: ViewMode,
+    wide: Boolean,
+    scale: Float,
+    onGloss: (Gloss) -> Unit,
+    reader: ReaderColors,
+    modifier: Modifier,
+) {
     when (mode) {
         ViewMode.ORIGINAL -> pair.original?.let { Paragraph(it, scale, onGloss, modifier) }
         ViewMode.ADAPTATION -> pair.adaptation?.let { Paragraph(it, scale, onGloss, modifier) }
@@ -481,3 +542,81 @@ private fun WordList(heading: String, words: List<WordEntry>, scale: Float, modi
         }
     }
 }
+
+/** What read-aloud says for a paragraph: the text on screen, preferring the adaptation in "both" mode. */
+private fun ParagraphPair.spokenText(mode: ViewMode): String {
+    val segments = when (mode) {
+        ViewMode.ORIGINAL -> original
+        ViewMode.ADAPTATION -> adaptation
+        ViewMode.BOTH -> adaptation ?: original
+    }
+    return segments.orEmpty().joinToString("") { it.text }
+}
+
+private val SpeechRates = listOf(0.6f, 0.8f, 1f, 1.2f)
+
+@Composable
+private fun ReadAloudBar(narrator: Narrator, onRate: (Float) -> Unit) {
+    val context = LocalContext.current
+    Surface(color = MaterialTheme.colorScheme.surfaceContainer, tonalElevation = 3.dp) {
+        Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 12.dp, vertical = 6.dp)) {
+            narrator.problem?.let { msg ->
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(msg, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                    TextButton(onClick = {
+                        runCatching {
+                            context.startActivity(
+                                android.content.Intent("com.android.settings.TTS_SETTINGS")
+                                    .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK),
+                            )
+                        }
+                    }) { Text("Settings") }
+                }
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    when {
+                        narrator.speaking -> "Reading aloud"
+                        narrator.current >= 0 -> "Paused"
+                        else -> "Read aloud · long-press a paragraph to start there"
+                    },
+                    style = MaterialTheme.typography.labelMedium,
+                    color = LocalReaderColors.current.muted,
+                    maxLines = 2,
+                    modifier = Modifier.weight(1f),
+                )
+                IconButton(onClick = { narrator.skip(-1) }, enabled = narrator.current > 0) {
+                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = "Previous paragraph")
+                }
+                FilledIconButton(
+                    onClick = { if (narrator.speaking) narrator.pause() else narrator.play() },
+                    enabled = narrator.ready,
+                ) {
+                    if (narrator.speaking) {
+                        Icon(PauseIcon, contentDescription = "Pause")
+                    } else {
+                        Icon(Icons.Filled.PlayArrow, contentDescription = "Read aloud")
+                    }
+                }
+                IconButton(onClick = { narrator.skip(1) }, enabled = narrator.current >= 0) {
+                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = "Next paragraph")
+                }
+                TextButton(onClick = {
+                    val i = SpeechRates.indexOfFirst { it >= narrator.rate - 0.01f }
+                    val next = SpeechRates[(i + 1).mod(SpeechRates.size)]
+                    narrator.changeRate(next)
+                    onRate(next)
+                }) {
+                    Text("${narrator.rate.toString().removeSuffix(".0")}×")
+                }
+            }
+        }
+    }
+}
+
+private val PauseIcon: ImageVector = ImageVector.Builder("Pause", 24.dp, 24.dp, 24f, 24f).apply {
+    path(fill = SolidColor(Color.Black)) {
+        moveTo(6f, 5f); lineTo(10f, 5f); lineTo(10f, 19f); lineTo(6f, 19f); close()
+        moveTo(14f, 5f); lineTo(18f, 5f); lineTo(18f, 19f); lineTo(14f, 19f); close()
+    }
+}.build()

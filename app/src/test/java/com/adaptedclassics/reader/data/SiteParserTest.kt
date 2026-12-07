@@ -70,6 +70,7 @@ class SiteParserTest {
     @Test
     fun chapter() {
         val html = """
+            <html lang="pt-BR"><body>
             <header class="chapter-head">
               <p class="kicker">Dom Casmurro · Machado de Assis</p>
               <h1><span class="num">Capítulo I</span> Do titulo</h1>
@@ -95,6 +96,7 @@ class SiteParserTest {
             <footer class="colophon"><p>Domínio público.</p></footer>
         """
         val ch = SiteParser.chapter(html, base + "dom-casmurro/chapter-001.html")
+        assertEquals("pt-BR", ch.language)
         assertEquals("Capítulo I", ch.num)
         assertEquals("Do titulo", ch.title)
         assertEquals("Do título", ch.modernTitle)

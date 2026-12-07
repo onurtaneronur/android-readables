@@ -12,6 +12,7 @@ The app reads the website directly, so new books and chapters appear without an 
 - Reader with **Original / Adaptation / Both** switch; side-by-side columns on tablets and in landscape
 - Tap an underlined word to see its explanation; the chapter's word list is at the end
 - Adjustable text size, light and dark themes
+- Read aloud with the phone's text-to-speech: play/pause, skip paragraphs, speed 0.6×–1.2×, follows and highlights the paragraph being read; long-press a paragraph to start there. The voice language comes from the page's `<html lang>`.
 - Reading progress, read-chapter ticks, and "Download for offline reading"
 - Every page opened is saved on the device and works offline
 

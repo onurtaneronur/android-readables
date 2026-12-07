@@ -95,6 +95,7 @@ object SiteParser {
         }
         return Chapter(
             url = url,
+            language = doc.selectFirst("html")?.attr("lang").orEmpty(),
             kicker = doc.selectFirst(".chapter-head .kicker")?.text().orEmpty(),
             num = h1?.selectFirst(".num")?.text().orEmpty(),
             title = h1?.without(".num")?.text() ?: doc.title(),

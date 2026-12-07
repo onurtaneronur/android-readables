@@ -15,6 +15,10 @@ class Prefs(context: Context) {
         get() = sp.getFloat("fontScale", 1f)
         set(value) = sp.edit().putFloat("fontScale", value).apply()
 
+    var speechRate: Float
+        get() = sp.getFloat("speechRate", 1f)
+        set(value) = sp.edit().putFloat("speechRate", value).apply()
+
     fun lastRead(bookUrl: String): String? = sp.getString("last:$bookUrl", null)
 
     fun setLastRead(bookUrl: String, chapterUrl: String) =

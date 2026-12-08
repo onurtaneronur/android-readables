@@ -37,6 +37,7 @@ jobs:
           curl -sSfL -o voice.onnx "$base.onnx"
           curl -sSfL -o voice.onnx.json "$base.onnx.json"
       - name: Record
+        shell: bash
         run: |
           for n in ${{ inputs.chapters }}; do
             for part in ${{ inputs.parts }}; do
@@ -55,3 +56,4 @@ jobs:
           prerelease: true
           make_latest: false
           files: audio/${{ inputs.book }}/*
+          fail_on_unmatched_files: true

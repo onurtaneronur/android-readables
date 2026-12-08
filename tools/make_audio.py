@@ -19,7 +19,8 @@ SILENCE = 0.6  # seconds between paragraphs
 
 
 def paragraphs(url, part):
-    html = urllib.request.urlopen(url, timeout=30).read().decode("utf-8")
+    req = urllib.request.Request(url, headers={"User-Agent": "AdaptedClassicsAudio/1.0"})
+    html = urllib.request.urlopen(req, timeout=30).read().decode("utf-8")
     soup = BeautifulSoup(html, "html.parser")
     out = []
     for pair in soup.select(".parallel .pair"):

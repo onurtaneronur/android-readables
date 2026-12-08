@@ -16,6 +16,21 @@ The app reads the website directly, so new books and chapters appear without an 
 - Reading progress, read-chapter ticks, and "Download for offline reading"
 - Every page opened is saved on the device and works offline
 
+## Recorded audio
+
+The **Make chapter audio** workflow (Actions → Make chapter audio → Run workflow) records chapters with the
+free [Piper](https://github.com/rhasspy/piper) neural voice and publishes them to the release `audio-<book>`:
+`chapter-001-adapt.mp3` plus `chapter-001-adapt.json` with each paragraph's start and end time.
+
+- `chapters`: `all` or numbers like `1 2 3`. Unpublished chapters are skipped, and so are chapters whose
+  text has not changed since they were last recorded, so re-running `all` after editing the site only
+  records what changed.
+- `parts`: `adapt`, `orig` or both. `voice`: any voice from huggingface.co/rhasspy/piper-voices.
+
+The app plays a chapter's recording when one exists and its paragraphs still match the page, and uses the
+phone's text-to-speech otherwise. Recordings are downloaded from `Recordings.AUDIO_BASE_URL` on first play
+and kept on the device.
+
 ## Build
 
 Every push runs **Build APK** in GitHub Actions. Download `adapted-classics-debug-apk`

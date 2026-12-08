@@ -81,6 +81,7 @@ import com.adaptedclassics.reader.data.Gloss
 import com.adaptedclassics.reader.data.NotPublishedException
 import com.adaptedclassics.reader.data.ParagraphPair
 import com.adaptedclassics.reader.data.Prefs
+import com.adaptedclassics.reader.data.Recordings
 import com.adaptedclassics.reader.data.Repository
 import com.adaptedclassics.reader.data.Segment
 import com.adaptedclassics.reader.data.ViewMode
@@ -113,6 +114,8 @@ fun ChapterScreen(
     val listState = remember(index) { LazyListState() }
     val context = LocalContext.current
     val narrator = remember { Narrator(context, prefs.speechRate) }
+    val recordings = remember { Recordings(context) }
+    var findingRecording by remember { mutableStateOf(false) }
     DisposableEffect(narrator) { onDispose { narrator.shutdown() } }
 
     LaunchedEffect(bookUrl, index, attempt) {
@@ -140,7 +143,17 @@ fun ChapterScreen(
         if (loaded == null) {
             narrator.stop()
         } else {
-            narrator.load(loaded.pairs.map { it.spokenText(mode) }, loaded.language)
+            val texts = loaded.pairs.map { it.spokenText(mode) }
+            // Show the phone voice straight away; switch to the recording once it has downloaded.
+            narrator.load(texts, loaded.language)
+            findingRecording = true
+            val part = if (mode == ViewMode.ORIGINAL) "orig" else "adapt"
+            val recording = runCatching { recordings.find(loaded.url, part) }.getOrNull()
+            findingRecording = false
+            // A recording is only used if it still matches the chapter paragraph for paragraph.
+            if (recording != null && recording.paragraphs.size == texts.size && !narrator.speaking) {
+                narrator.load(texts, loaded.language, recording)
+            }
         }
     }
     LaunchedEffect(narrator.current, narrator.speaking) {
@@ -158,7 +171,7 @@ fun ChapterScreen(
     val hasNext = book != null && index < book.chapters.lastIndex
 
     Scaffold(
-        bottomBar = { if (loaded != null) ReadAloudBar(narrator, onRate = { prefs.speechRate = it }) },
+        bottomBar = { if (loaded != null) ReadAloudBar(narrator, findingRecording, onRate = { prefs.speechRate = it }) },
         topBar = {
             TopAppBar(
                 title = {
@@ -556,11 +569,11 @@ private fun ParagraphPair.spokenText(mode: ViewMode): String {
 private val SpeechRates = listOf(0.6f, 0.8f, 1f, 1.2f)
 
 @Composable
-private fun ReadAloudBar(narrator: Narrator, onRate: (Float) -> Unit) {
+private fun ReadAloudBar(narrator: Narrator, findingRecording: Boolean, onRate: (Float) -> Unit) {
     val context = LocalContext.current
     Surface(color = MaterialTheme.colorScheme.surfaceContainer, tonalElevation = 3.dp) {
         Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 12.dp, vertical = 6.dp)) {
-            narrator.problem?.let { msg ->
+            narrator.problem?.takeIf { !narrator.recorded && !findingRecording }?.let { msg ->
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(msg, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
                     TextButton(onClick = {
@@ -576,9 +589,11 @@ private fun ReadAloudBar(narrator: Narrator, onRate: (Float) -> Unit) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     when {
-                        narrator.speaking -> "Reading aloud"
+                        narrator.speaking -> if (narrator.recorded) "Playing recording" else "Reading aloud · phone voice"
                         narrator.current >= 0 -> "Paused"
-                        else -> "Read aloud · long-press a paragraph to start there"
+                        findingRecording -> "Looking for a recording…"
+                        narrator.recorded -> "Recorded voice · long-press a paragraph to start there"
+                        else -> "Phone voice · long-press a paragraph to start there"
                     },
                     style = MaterialTheme.typography.labelMedium,
                     color = LocalReaderColors.current.muted,
@@ -590,7 +605,7 @@ private fun ReadAloudBar(narrator: Narrator, onRate: (Float) -> Unit) {
                 }
                 FilledIconButton(
                     onClick = { if (narrator.speaking) narrator.pause() else narrator.play() },
-                    enabled = narrator.ready,
+                    enabled = narrator.ready || narrator.recorded,
                 ) {
                     if (narrator.speaking) {
                         Icon(PauseIcon, contentDescription = "Pause")

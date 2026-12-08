@@ -1,6 +1,7 @@
 package com.adaptedclassics.reader.ui
 
 import android.content.Context
+import android.media.MediaPlayer
 import android.os.Handler
 import android.os.Looper
 import android.speech.tts.TextToSpeech
@@ -9,10 +10,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.adaptedclassics.reader.data.Recording
 import java.util.Locale
 
 /**
- * Reads a chapter aloud, paragraph by paragraph, with the phone's text-to-speech engine.
+ * Reads a chapter aloud, paragraph by paragraph: from the chapter's recording when there is one,
+ * otherwise with the phone's text-to-speech engine.
  * State is exposed as Compose state so the reader can highlight and follow the paragraph being read.
  */
 class Narrator(context: Context, initialRate: Float) {
@@ -28,6 +31,22 @@ class Narrator(context: Context, initialRate: Float) {
         private set
     var rate by mutableStateOf(initialRate)
         private set
+    /** True when the chapter is played from a recording rather than the phone voice. */
+    var recorded by mutableStateOf(false)
+        private set
+
+    private var player: MediaPlayer? = null
+    private var pausedAt: Int? = null
+    private var timings: List<ClosedFloatingPointRange<Double>?> = emptyList()
+    private val ticker = object : Runnable {
+        override fun run() {
+            val p = player ?: return
+            val pos = p.currentPosition / 1000.0
+            val i = timings.indexOfLast { it != null && it.start <= pos + 0.05 }
+            if (i >= 0 && i != current) current = i
+            if (speaking) main.postDelayed(this, 200)
+        }
+    }
 
     private val main = Handler(Looper.getMainLooper())
     private var paragraphs: List<String> = emptyList()
@@ -61,18 +80,52 @@ class Narrator(context: Context, initialRate: Float) {
         })
     }
 
-    /** Sets the text to read. Stops anything playing. */
-    fun load(paragraphs: List<String>, languageTag: String) {
+    /** Sets the text to read, and the recording of it if there is one. Stops anything playing. */
+    fun load(paragraphs: List<String>, languageTag: String, recording: Recording? = null) {
         stop()
+        releasePlayer()
         this.paragraphs = paragraphs
         current = -1
         locale = languageTag.takeIf { it.isNotBlank() }?.let(Locale::forLanguageTag) ?: Locale.getDefault()
         if (ready) applyLocale()
+        if (recording != null && recording.paragraphs.size == paragraphs.size) {
+            player = runCatching {
+                MediaPlayer().apply {
+                    setDataSource(recording.file.path)
+                    prepare()
+                    setOnCompletionListener {
+                        main.removeCallbacks(ticker)
+                        speaking = false
+                        pausedAt = null
+                        current = -1
+                    }
+                }
+            }.getOrNull()
+            timings = recording.paragraphs
+        }
+        recorded = player != null
     }
 
-    fun play(from: Int = current.coerceAtLeast(0)) {
+    /** Plays from paragraph [from], or resumes where playback was paused when [from] is null. */
+    fun play(from: Int? = null) {
+        val p = player
+        if (p != null) {
+            val resumeAt = pausedAt.takeIf { from == null }
+            pausedAt = null
+            val start = (from ?: current.coerceAtLeast(0)).coerceIn(0, timings.lastIndex)
+            val i = (start..timings.lastIndex).firstOrNull { timings[it] != null } ?: return
+            p.seekTo(resumeAt ?: (timings[i]!!.start * 1000).toInt())
+            p.start()
+            // Set the speed only while playing: on a paused player it would start playback.
+            runCatching { p.playbackParams = p.playbackParams.setSpeed(rate) }
+            current = i
+            speaking = true
+            main.removeCallbacks(ticker)
+            main.post(ticker)
+            return
+        }
         if (!ready || paragraphs.isEmpty()) return
-        val start = from.coerceIn(0, paragraphs.lastIndex)
+        val start = (from ?: current.coerceAtLeast(0)).coerceIn(0, paragraphs.lastIndex)
         tts.stop()
         tts.setSpeechRate(rate)
         val queue = (start..paragraphs.lastIndex).filter { paragraphs[it].isNotBlank() }
@@ -90,12 +143,18 @@ class Narrator(context: Context, initialRate: Float) {
     }
 
     fun pause() {
+        main.removeCallbacks(ticker)
+        player?.takeIf { it.isPlaying }?.let {
+            it.pause()
+            pausedAt = it.currentPosition
+        }
         tts.stop()
         speaking = false
     }
 
     fun stop() {
         pause()
+        pausedAt = null
         current = -1
     }
 
@@ -104,17 +163,32 @@ class Narrator(context: Context, initialRate: Float) {
         var i = current.coerceAtLeast(0) + delta
         while (i in paragraphs.indices && paragraphs[i].isBlank()) i += delta
         if (i !in paragraphs.indices) return
+        pausedAt = null
         if (speaking) play(i) else current = i
     }
 
     fun changeRate(value: Float) {
         rate = value
-        if (speaking) play(current)
+        val p = player
+        if (p != null) {
+            if (speaking) runCatching { p.playbackParams = p.playbackParams.setSpeed(value) }
+        } else if (speaking) {
+            play(current)
+        }
     }
 
     fun shutdown() {
-        tts.stop()
+        pause()
+        releasePlayer()
         tts.shutdown()
+    }
+
+    private fun releasePlayer() {
+        main.removeCallbacks(ticker)
+        player?.release()
+        player = null
+        timings = emptyList()
+        recorded = false
     }
 
     private fun applyLocale() {

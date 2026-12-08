@@ -7,8 +7,8 @@ on:
         description: Book folder on the site
         default: dom-casmurro
       chapters:
-        description: Chapter numbers, space-separated (e.g. "1 2 3")
-        default: "1"
+        description: '"all", or chapter numbers separated by spaces (e.g. "1 2 3")'
+        default: all
       parts:
         description: Which text to record (adapt, orig or "adapt orig")
         default: "adapt orig"
@@ -22,6 +22,7 @@ permissions:
 jobs:
   audio:
     runs-on: ubuntu-latest
+    timeout-minutes: 180
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -36,18 +37,22 @@ jobs:
           base=https://huggingface.co/rhasspy/piper-voices/resolve/main/${{ inputs.voice }}
           curl -sSfL -o voice.onnx "$base.onnx"
           curl -sSfL -o voice.onnx.json "$base.onnx.json"
+      - name: Fetch earlier recordings' timing files
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release download "audio-${{ inputs.book }}" -p "*.json" -D existing || mkdir -p existing
       - name: Record
         shell: bash
         run: |
-          for n in ${{ inputs.chapters }}; do
-            for part in ${{ inputs.parts }}; do
-              python tools/make_audio.py \
-                "https://adapted-classics.webloyt.cloud/${{ inputs.book }}/chapter-$(printf %03d $n).html" \
-                voice.onnx "audio/${{ inputs.book }}" "$part" | tee -a summary.txt
-            done
-          done
-          cat summary.txt >> "$GITHUB_STEP_SUMMARY"
+          mkdir -p "audio/${{ inputs.book }}"
+          python -u tools/make_audio.py \
+            "https://adapted-classics.webloyt.cloud/${{ inputs.book }}/" \
+            "${{ inputs.chapters }}" "${{ inputs.parts }}" voice.onnx "audio/${{ inputs.book }}" existing \
+            | tee summary.txt
+          { echo '```'; cat summary.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          if [ -z "$(ls -A "audio/${{ inputs.book }}")" ]; then echo "Nothing new to publish"; fi
       - name: Publish to the audio release
+        if: hashFiles(format('audio/{0}/*', inputs.book)) != ''
         uses: softprops/action-gh-release@v2
         with:
           tag_name: audio-${{ inputs.book }}
@@ -56,4 +61,3 @@ jobs:
           prerelease: true
           make_latest: false
           files: audio/${{ inputs.book }}/*
-          fail_on_unmatched_files: true

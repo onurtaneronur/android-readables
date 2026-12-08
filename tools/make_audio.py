@@ -1,27 +1,48 @@
-"""Record a chapter's text as an MP3 with the Piper neural voice.
+"""Record chapters as MP3 with the Piper neural voice.
 
-Usage: python make_audio.py <chapter_url> <piper_model.onnx> <out_dir> [orig|adapt]
+Usage:
+  python make_audio.py <book_url> <chapters> <parts> <piper_model.onnx> <out_dir> [existing_dir]
 
-Writes <out_dir>/<chapter>-<part>.mp3 and a .json with each paragraph's start and end
-time in seconds, so the app can highlight the paragraph being heard.
+  book_url   e.g. https://adapted-classics.webloyt.cloud/dom-casmurro/
+  chapters   "all" (every chapter in the book's contents) or numbers like "1 2 3"
+  parts      "adapt", "orig" or "adapt orig"
+  existing_dir  optional folder with .json files from an earlier run; chapters whose text
+                has not changed since then are skipped
+
+For each chapter and part, writes <chapter>-<part>.mp3 and a .json with each paragraph's
+start and end time in seconds, so the app can highlight the paragraph being heard.
+Chapters that are not published yet (HTTP 404) are skipped.
 """
+import hashlib
 import json
 import os
 import subprocess
 import sys
 import tempfile
+import urllib.error
+import urllib.parse
 import urllib.request
 import wave
 
 from bs4 import BeautifulSoup
 
 SILENCE = 0.6  # seconds between paragraphs
+HEADERS = {"User-Agent": "AdaptedClassicsAudio/1.0"}
 
 
-def paragraphs(url, part):
-    req = urllib.request.Request(url, headers={"User-Agent": "AdaptedClassicsAudio/1.0"})
-    html = urllib.request.urlopen(req, timeout=30).read().decode("utf-8")
-    soup = BeautifulSoup(html, "html.parser")
+def get(url):
+    req = urllib.request.Request(url, headers=HEADERS)
+    return urllib.request.urlopen(req, timeout=30).read().decode("utf-8")
+
+
+def chapter_urls(book_url, chapters):
+    if chapters.strip() != "all":
+        return [urllib.parse.urljoin(book_url, f"chapter-{int(n):03d}.html") for n in chapters.split()]
+    soup = BeautifulSoup(get(urllib.parse.urljoin(book_url, "index.html")), "html.parser")
+    return [urllib.parse.urljoin(book_url, a["href"]) for a in soup.select("ol.toc a[href]")]
+
+
+def paragraphs(soup, part):
     out = []
     for pair in soup.select(".parallel .pair"):
         p = pair.select_one("." + part)
@@ -34,16 +55,9 @@ def paragraphs(url, part):
     return out
 
 
-def main():
-    url, model, out_dir = sys.argv[1:4]
-    part = sys.argv[4] if len(sys.argv) > 4 else "adapt"
-    name = os.path.splitext(os.path.basename(url))[0] + "-" + part
-    os.makedirs(out_dir, exist_ok=True)
-    texts = paragraphs(url, part)
-
+def record(texts, model, mp3):
     tmp = tempfile.mkdtemp()
-    wavs, timings, t = [], [], 0.0
-    rate = None
+    wavs, timings, t, rate = [], [], 0.0, 22050
     for i, text in enumerate(texts):
         if not text:
             timings.append(None)
@@ -61,7 +75,6 @@ def main():
         wavs.append(path)
         t += dur + SILENCE
 
-    # Join with silence between paragraphs, then encode as compact mono MP3.
     silence = os.path.join(tmp, "silence.wav")
     subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi", "-i",
                     f"anullsrc=r={rate}:cl=mono", "-t", str(SILENCE), silence], check=True)
@@ -71,16 +84,53 @@ def main():
             if k:
                 f.write(f"file '{silence}'\n")
             f.write(f"file '{path}'\n")
-    mp3 = os.path.join(out_dir, name + ".mp3")
     subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", listing,
                     "-ac", "1", "-codec:a", "libmp3lame", "-b:a", "48k", mp3], check=True)
+    return timings, round(t - SILENCE, 2)
 
-    with open(os.path.join(out_dir, name + ".json"), "w") as f:
-        json.dump({"source": url, "part": part, "duration": round(t - SILENCE, 2),
-                   "paragraphs": timings}, f, ensure_ascii=False, indent=1)
-    chars = sum(len(x) for x in texts)
-    print(f"{name}: {len(wavs)} paragraphs, {chars} characters, "
-          f"{(t - SILENCE) / 60:.1f} min, {os.path.getsize(mp3) / 1024:.0f} KB")
+
+def main():
+    book_url, chapters, parts, model, out_dir = sys.argv[1:6]
+    existing = sys.argv[6] if len(sys.argv) > 6 else None
+    if not book_url.endswith("/"):
+        book_url += "/"
+    os.makedirs(out_dir, exist_ok=True)
+    total_bytes = total_secs = 0
+
+    for url in chapter_urls(book_url, chapters):
+        try:
+            soup = BeautifulSoup(get(url), "html.parser")
+        except urllib.error.HTTPError as e:
+            if e.code == 404:
+                print(f"skip {url}: not published")
+                continue
+            raise
+        for part in parts.split():
+            name = os.path.splitext(os.path.basename(url))[0] + "-" + part
+            texts = paragraphs(soup, part)
+            if not any(texts):
+                print(f"skip {name}: no text")
+                continue
+            digest = hashlib.sha256("\n".join(texts).encode("utf-8")).hexdigest()[:16]
+            if existing:
+                try:
+                    with open(os.path.join(existing, name + ".json")) as f:
+                        if json.load(f).get("text_hash") == digest:
+                            print(f"skip {name}: unchanged")
+                            continue
+                except (OSError, ValueError):
+                    pass
+            mp3 = os.path.join(out_dir, name + ".mp3")
+            timings, duration = record(texts, model, mp3)
+            with open(os.path.join(out_dir, name + ".json"), "w") as f:
+                json.dump({"source": url, "part": part, "text_hash": digest, "duration": duration,
+                           "paragraphs": timings}, f, ensure_ascii=False, indent=1)
+            size = os.path.getsize(mp3)
+            total_bytes += size
+            total_secs += duration
+            print(f"{name}: {len(timings)} paragraphs, {duration / 60:.1f} min, {size / 1024:.0f} KB")
+
+    print(f"TOTAL recorded: {total_secs / 3600:.2f} h, {total_bytes / 1048576:.1f} MB")
 
 
 if __name__ == "__main__":

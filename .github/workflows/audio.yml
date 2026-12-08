@@ -1,0 +1,57 @@
+name: Make chapter audio
+
+on:
+  workflow_dispatch:
+    inputs:
+      book:
+        description: Book folder on the site
+        default: dom-casmurro
+      chapters:
+        description: Chapter numbers, space-separated (e.g. "1 2 3")
+        default: "1"
+      parts:
+        description: Which text to record (adapt, orig or "adapt orig")
+        default: "adapt orig"
+      voice:
+        description: Piper voice (see huggingface.co/rhasspy/piper-voices)
+        default: pt/pt_BR/faber/medium/pt_BR-faber-medium
+
+permissions:
+  contents: write
+
+jobs:
+  audio:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install Piper and ffmpeg
+        run: |
+          pip install piper-tts==1.2.0 beautifulsoup4
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+      - name: Download voice
+        run: |
+          base=https://huggingface.co/rhasspy/piper-voices/resolve/main/${{ inputs.voice }}
+          curl -sSfL -o voice.onnx "$base.onnx"
+          curl -sSfL -o voice.onnx.json "$base.onnx.json"
+      - name: Record
+        run: |
+          for n in ${{ inputs.chapters }}; do
+            for part in ${{ inputs.parts }}; do
+              python tools/make_audio.py \
+                "https://adapted-classics.webloyt.cloud/${{ inputs.book }}/chapter-$(printf %03d $n).html" \
+                voice.onnx "audio/${{ inputs.book }}" "$part" | tee -a summary.txt
+            done
+          done
+          cat summary.txt >> "$GITHUB_STEP_SUMMARY"
+      - name: Publish to the audio release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: audio-${{ inputs.book }}
+          name: Audio · ${{ inputs.book }}
+          body: Chapter recordings made with the Piper voice ${{ inputs.voice }}.
+          prerelease: true
+          make_latest: false
+          files: audio/${{ inputs.book }}/*

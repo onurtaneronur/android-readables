@@ -1,9 +1,6 @@
 name: Make chapter audio
 
 on:
-  # Every night, record whatever changed on the site (new chapters, edited text).
-  schedule:
-    - cron: "17 3 * * *"
   workflow_dispatch:
     inputs:
       book:

@@ -27,7 +27,7 @@ free [Piper](https://github.com/rhasspy/piper) neural voice, on 8 machines in pa
   records what changed.
 - `parts`: `adapt`, `orig` or both. `voice`: any voice from huggingface.co/rhasspy/piper-voices.
 
-It also runs **every night**, so new and edited chapters are recorded automatically.
+Run it again after changing the site; it records only new and edited chapters.
 
 Each timing file carries `text_hash`, a fingerprint of the text it was recorded from. The app plays a
 recording only when that fingerprint matches the text on the site right now, and uses the phone's

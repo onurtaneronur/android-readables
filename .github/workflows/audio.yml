@@ -19,10 +19,29 @@ on:
 permissions:
   contents: write
 
+env:
+  TAG: audio-${{ inputs.book }}
+  GH_TOKEN: ${{ github.token }}
+
 jobs:
-  audio:
+  release:
     runs-on: ubuntu-latest
-    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+      - name: Create the audio release if it does not exist
+        run: |
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --prerelease --latest=false \
+            --title "Audio · ${{ inputs.book }}" \
+            --notes "Chapter recordings made with the Piper voice ${{ inputs.voice }}."
+
+  record:
+    needs: release
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5, 6, 7]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -38,26 +57,20 @@ jobs:
           curl -sSfL -o voice.onnx "$base.onnx"
           curl -sSfL -o voice.onnx.json "$base.onnx.json"
       - name: Fetch earlier recordings' timing files
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh release download "audio-${{ inputs.book }}" -p "*.json" -D existing || mkdir -p existing
+        run: gh release download "$TAG" -p "*.json" -D existing || mkdir -p existing
       - name: Record
         shell: bash
         run: |
-          mkdir -p "audio/${{ inputs.book }}"
+          mkdir -p out
           python -u tools/make_audio.py \
             "https://adapted-classics.webloyt.cloud/${{ inputs.book }}/" \
-            "${{ inputs.chapters }}" "${{ inputs.parts }}" voice.onnx "audio/${{ inputs.book }}" existing \
-            | tee summary.txt
+            "${{ inputs.chapters }}" "${{ inputs.parts }}" voice.onnx out existing \
+            "${{ matrix.shard }}/8" | tee summary.txt
           { echo '```'; cat summary.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
-          if [ -z "$(ls -A "audio/${{ inputs.book }}")" ]; then echo "Nothing new to publish"; fi
-      - name: Publish to the audio release
-        if: hashFiles(format('audio/{0}/*', inputs.book)) != ''
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: audio-${{ inputs.book }}
-          name: Audio · ${{ inputs.book }}
-          body: Chapter recordings made with the Piper voice ${{ inputs.voice }}.
-          prerelease: true
-          make_latest: false
-          files: audio/${{ inputs.book }}/*
+      - name: Upload to the audio release
+        if: always()
+        shell: bash
+        run: |
+          shopt -s nullglob
+          files=(out/*.mp3 out/*.json)
+          if [ ${#files[@]} -gt 0 ]; then gh release upload "$TAG" "${files[@]}" --clobber; else echo "Nothing new"; fi

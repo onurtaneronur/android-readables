@@ -19,7 +19,7 @@ The app reads the website directly, so new books and chapters appear without an 
 ## Recorded audio
 
 The **Make chapter audio** workflow (Actions → Make chapter audio → Run workflow) records chapters with the
-free [Piper](https://github.com/rhasspy/piper) neural voice and publishes them to the release `audio-<book>`:
+free [Piper](https://github.com/rhasspy/piper) neural voice, on 8 machines in parallel, and publishes them to the release `audio-<book>`:
 `chapter-001-adapt.mp3` plus `chapter-001-adapt.json` with each paragraph's start and end time.
 
 - `chapters`: `all` or numbers like `1 2 3`. Unpublished chapters are skipped, and so are chapters whose

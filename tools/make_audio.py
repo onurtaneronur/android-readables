@@ -1,13 +1,15 @@
 """Record chapters as MP3 with the Piper neural voice.
 
 Usage:
-  python make_audio.py <book_url> <chapters> <parts> <piper_model.onnx> <out_dir> [existing_dir]
+  python make_audio.py <book_url> <chapters> <parts> <piper_model.onnx> <out_dir> [existing_dir] [shard/shards]
 
   book_url   e.g. https://adapted-classics.webloyt.cloud/dom-casmurro/
   chapters   "all" (every chapter in the book's contents) or numbers like "1 2 3"
   parts      "adapt", "orig" or "adapt orig"
   existing_dir  optional folder with .json files from an earlier run; chapters whose text
                 has not changed since then are skipped
+  shard/shards  e.g. 2/8: only handle every 8th chapter starting with the 3rd, so several
+                machines can share a book
 
 For each chapter and part, writes <chapter>-<part>.mp3 and a .json with each paragraph's
 start and end time in seconds, so the app can highlight the paragraph being heard.
@@ -55,6 +57,28 @@ def paragraphs(soup, part):
     return out
 
 
+_voice = None
+
+
+def synthesize(text, model, path):
+    """Writes one paragraph as WAV. Loads the voice once and keeps it for the next paragraph."""
+    global _voice
+    try:
+        if _voice is None:
+            from piper.voice import PiperVoice
+            _voice = PiperVoice.load(model)
+        with wave.open(path, "wb") as w:
+            _voice.synthesize(text, w, length_scale=1.08, sentence_silence=0.35)
+        return
+    except (ImportError, TypeError, AttributeError) as e:
+        print(f"(Piper Python API unavailable: {e}; using the command line)")
+    subprocess.run(
+        ["piper", "--model", model, "--output_file", path, "--length_scale", "1.08",
+         "--sentence_silence", "0.35"],
+        input=text.encode("utf-8"), check=True, capture_output=True,
+    )
+
+
 def record(texts, model, mp3):
     tmp = tempfile.mkdtemp()
     wavs, timings, t, rate = [], [], 0.0, 22050
@@ -63,11 +87,7 @@ def record(texts, model, mp3):
             timings.append(None)
             continue
         path = os.path.join(tmp, f"{i:04d}.wav")
-        subprocess.run(
-            ["piper", "--model", model, "--output_file", path, "--length_scale", "1.08",
-             "--sentence_silence", "0.35"],
-            input=text.encode("utf-8"), check=True, capture_output=True,
-        )
+        synthesize(text, model, path)
         with wave.open(path) as w:
             rate = w.getframerate()
             dur = w.getnframes() / rate
@@ -91,13 +111,14 @@ def record(texts, model, mp3):
 
 def main():
     book_url, chapters, parts, model, out_dir = sys.argv[1:6]
-    existing = sys.argv[6] if len(sys.argv) > 6 else None
+    existing = sys.argv[6] if len(sys.argv) > 6 and sys.argv[6] else None
+    shard, shards = map(int, (sys.argv[7] if len(sys.argv) > 7 else "0/1").split("/"))
     if not book_url.endswith("/"):
         book_url += "/"
     os.makedirs(out_dir, exist_ok=True)
     total_bytes = total_secs = 0
 
-    for url in chapter_urls(book_url, chapters):
+    for url in chapter_urls(book_url, chapters)[shard::shards]:
         try:
             soup = BeautifulSoup(get(url), "html.parser")
         except urllib.error.HTTPError as e:

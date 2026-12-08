@@ -53,6 +53,8 @@ def paragraphs(soup, part):
             continue
         for tip in p.select(".tip"):
             tip.decompose()
+        for br in p.select("br"):
+            br.replace_with("\n")
         out.append(" ".join(p.get_text().split()))
     return out
 

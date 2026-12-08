@@ -121,4 +121,15 @@ class SiteParserTest {
         assertEquals(WordEntry("pegar", "v.", "Ser aceito.", "“ele afinal pegou”"), ch.words.single())
         assertEquals(listOf("Domínio público."), ch.colophon)
     }
+
+    @Test
+    fun textHashMatchesTheAudioScript() {
+        // Value computed by tools/make_audio.py for the same paragraphs.
+        val texts = listOf(
+            "um rapaz que eu conheço de vista e\n   cumprimento\u00A0com o chapéu. Dom Casmurro!",
+            "Linha um\nLinha dois",
+            "",
+        )
+        assertEquals("681df005e1cbbf4c", TextHash.of(texts))
+    }
 }

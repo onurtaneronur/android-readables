@@ -150,8 +150,11 @@ fun ChapterScreen(
             val part = if (mode == ViewMode.ORIGINAL) "orig" else "adapt"
             val recording = runCatching { recordings.find(loaded.url, part) }.getOrNull()
             findingRecording = false
-            // A recording is only used if it still matches the chapter paragraph for paragraph.
-            if (recording != null && recording.paragraphs.size == texts.size && !narrator.speaking) {
+            // A recording is only used if it was made from exactly the text now on the site.
+            val recordedTexts = loaded.pairs.map { pair ->
+                (if (part == "orig") pair.original else pair.adaptation).orEmpty().joinToString("") { it.text }
+            }
+            if (recording != null && recording.matches(recordedTexts) && !narrator.speaking) {
                 narrator.load(texts, loaded.language, recording)
             }
         }

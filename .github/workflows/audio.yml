@@ -1,6 +1,9 @@
 name: Make chapter audio
 
 on:
+  # Every night, record whatever changed on the site (new chapters, edited text).
+  schedule:
+    - cron: "17 3 * * *"
   workflow_dispatch:
     inputs:
       book:
@@ -20,7 +23,11 @@ permissions:
   contents: write
 
 env:
-  TAG: audio-${{ inputs.book }}
+  BOOK: ${{ inputs.book || 'dom-casmurro' }}
+  CHAPTERS: ${{ inputs.chapters || 'all' }}
+  PARTS: ${{ inputs.parts || 'adapt orig' }}
+  VOICE: ${{ inputs.voice || 'pt/pt_BR/faber/medium/pt_BR-faber-medium' }}
+  TAG: audio-${{ inputs.book || 'dom-casmurro' }}
   GH_TOKEN: ${{ github.token }}
 
 jobs:
@@ -31,8 +38,8 @@ jobs:
       - name: Create the audio release if it does not exist
         run: |
           gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --prerelease --latest=false \
-            --title "Audio · ${{ inputs.book }}" \
-            --notes "Chapter recordings made with the Piper voice ${{ inputs.voice }}."
+            --title "Audio · $BOOK" \
+            --notes "Chapter recordings made with the Piper voice $VOICE."
 
   record:
     needs: release
@@ -53,7 +60,7 @@ jobs:
           sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
       - name: Download voice
         run: |
-          base=https://huggingface.co/rhasspy/piper-voices/resolve/main/${{ inputs.voice }}
+          base=https://huggingface.co/rhasspy/piper-voices/resolve/main/$VOICE
           curl -sSfL -o voice.onnx "$base.onnx"
           curl -sSfL -o voice.onnx.json "$base.onnx.json"
       - name: Fetch earlier recordings' timing files
@@ -63,8 +70,8 @@ jobs:
         run: |
           mkdir -p out
           python -u tools/make_audio.py \
-            "https://adapted-classics.webloyt.cloud/${{ inputs.book }}/" \
-            "${{ inputs.chapters }}" "${{ inputs.parts }}" voice.onnx out existing \
+            "https://adapted-classics.webloyt.cloud/$BOOK/" \
+            "$CHAPTERS" "$PARTS" voice.onnx out existing \
             "${{ matrix.shard }}/8" | tee summary.txt
           { echo '```'; cat summary.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       - name: Upload to the audio release

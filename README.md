@@ -27,8 +27,11 @@ free [Piper](https://github.com/rhasspy/piper) neural voice, on 8 machines in pa
   records what changed.
 - `parts`: `adapt`, `orig` or both. `voice`: any voice from huggingface.co/rhasspy/piper-voices.
 
-The app plays a chapter's recording when one exists and its paragraphs still match the page, and uses the
-phone's text-to-speech otherwise. Recordings are downloaded from `Recordings.AUDIO_BASE_URL` on first play
+It also runs **every night**, so new and edited chapters are recorded automatically.
+
+Each timing file carries `text_hash`, a fingerprint of the text it was recorded from. The app plays a
+recording only when that fingerprint matches the text on the site right now, and uses the phone's
+text-to-speech otherwise, so an edited chapter is never read with stale audio. Recordings are downloaded from `Recordings.AUDIO_BASE_URL` on first play
 and kept on the device.
 
 ## Build

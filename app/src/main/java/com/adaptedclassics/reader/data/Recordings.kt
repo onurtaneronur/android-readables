@@ -10,8 +10,19 @@ import java.net.HttpURLConnection
 import java.net.URI
 import java.net.URL
 
-/** A chapter read by the recorded voice, with where each paragraph starts and ends (seconds). */
-class Recording(val file: File, val paragraphs: List<ClosedFloatingPointRange<Double>?>)
+/**
+ * A chapter read by the recorded voice, with where each paragraph starts and ends (seconds),
+ * and a fingerprint of the text it was recorded from.
+ */
+class Recording(
+    val file: File,
+    val paragraphs: List<ClosedFloatingPointRange<Double>?>,
+    val textHash: String?,
+) {
+    /** True when the recording was made from exactly these paragraphs. */
+    fun matches(texts: List<String>): Boolean =
+        paragraphs.size == texts.size && (textHash == null || textHash == TextHash.of(texts))
+}
 
 /**
  * Finds and downloads chapter recordings made by the "Make chapter audio" workflow.
@@ -57,7 +68,9 @@ class Recordings(context: Context) {
             if (!mp3File.exists() || cachedJson == null) return@withContext null
         }
 
-        runCatching { Recording(mp3File, parseTimings(json)) }.getOrNull()
+        runCatching {
+            Recording(mp3File, parseTimings(json), JSONObject(json).optString("text_hash").ifEmpty { null })
+        }.getOrNull()
     }
 
     private fun parseTimings(json: String): List<ClosedFloatingPointRange<Double>?> {

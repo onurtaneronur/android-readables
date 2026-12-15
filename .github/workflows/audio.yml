@@ -78,7 +78,13 @@ jobs:
             curl -sSfL -o $v.onnx.json "$base.onnx.json"
           done
       - name: Fetch earlier recordings' timing files
-        run: gh release download "$TAG" -p "*.json" -D existing || mkdir -p existing
+        run: |
+          for try in 1 2 3; do
+            rm -rf existing
+            gh release download "$TAG" -p "*.json" -D existing && break
+            sleep $((try * 15))
+          done
+          mkdir -p existing
       - name: Record
         shell: bash
         run: |
@@ -94,4 +100,11 @@ jobs:
         run: |
           shopt -s nullglob
           files=(out/*.mp3 out/*.json)
-          if [ ${#files[@]} -gt 0 ]; then gh release upload "$TAG" "${files[@]}" --clobber; else echo "Nothing new"; fi
+          if [ ${#files[@]} -eq 0 ]; then echo "Nothing new"; exit 0; fi
+          # Many machines upload to the same release at once, and GitHub sometimes answers
+          # "release not found" for a moment; wait and try again.
+          for try in 1 2 3 4 5 6; do
+            gh release upload "$TAG" "${files[@]}" --clobber && exit 0
+            echo "Upload failed (try $try), retrying"; sleep $((try * 20 + RANDOM % 20))
+          done
+          exit 1

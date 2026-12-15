@@ -12,9 +12,12 @@ on:
       parts:
         description: Which text to record (adapt, orig or "adapt orig")
         default: "adapt orig"
-      voice:
-        description: Piper voice (see huggingface.co/rhasspy/piper-voices)
-        default: pt/pt_BR/faber/medium/pt_BR-faber-medium
+      adapt_voice:
+        description: Piper voice for the adaptation (empty = chosen for the book; see huggingface.co/rhasspy/piper-voices)
+        default: ""
+      orig_voice:
+        description: Piper voice for the original (empty = chosen for the book)
+        default: ""
 
 permissions:
   contents: write
@@ -23,7 +26,8 @@ env:
   BOOK: ${{ inputs.book || 'dom-casmurro' }}
   CHAPTERS: ${{ inputs.chapters || 'all' }}
   PARTS: ${{ inputs.parts || 'adapt orig' }}
-  VOICE: ${{ inputs.voice || 'pt/pt_BR/faber/medium/pt_BR-faber-medium' }}
+  ADAPT_VOICE: ${{ inputs.adapt_voice }}
+  ORIG_VOICE: ${{ inputs.orig_voice }}
   TAG: audio-${{ inputs.book || 'dom-casmurro' }}
   GH_TOKEN: ${{ github.token }}
 
@@ -36,16 +40,16 @@ jobs:
         run: |
           gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --prerelease --latest=false \
             --title "Audio · $BOOK" \
-            --notes "Chapter recordings made with the Piper voice $VOICE."
+            --notes "Chapter recordings made with Piper neural voices."
 
   record:
     needs: release
     runs-on: ubuntu-latest
-    timeout-minutes: 300
+    timeout-minutes: 350
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1, 2, 3, 4, 5, 6, 7]
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -55,11 +59,24 @@ jobs:
         run: |
           pip install piper-tts==1.2.0 beautifulsoup4
           sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
-      - name: Download voice
+      - name: Download voices
         run: |
-          base=https://huggingface.co/rhasspy/piper-voices/resolve/main/$VOICE
-          curl -sSfL -o voice.onnx "$base.onnx"
-          curl -sSfL -o voice.onnx.json "$base.onnx.json"
+          pt=pt/pt_BR/faber/medium/pt_BR-faber-medium
+          ru=ru/ru_RU/denis/medium/ru_RU-denis-medium
+          en=en/en_US/ryan/high/en_US-ryan-high
+          # Default voices for each book: adaptation, then original.
+          case "$BOOK" in
+            crime-and-punishment) adapt=$ru; orig=$ru ;;
+            war-of-the-worlds)    adapt=$pt; orig=$en ;;
+            *)                    adapt=$pt; orig=$pt ;;
+          esac
+          adapt=${ADAPT_VOICE:-$adapt}; orig=${ORIG_VOICE:-$orig}
+          echo "Adaptation voice: $adapt"; echo "Original voice: $orig"
+          for v in adapt orig; do
+            base=https://huggingface.co/rhasspy/piper-voices/resolve/main/${!v}
+            curl -sSfL -o $v.onnx "$base.onnx"
+            curl -sSfL -o $v.onnx.json "$base.onnx.json"
+          done
       - name: Fetch earlier recordings' timing files
         run: gh release download "$TAG" -p "*.json" -D existing || mkdir -p existing
       - name: Record
@@ -68,8 +85,8 @@ jobs:
           mkdir -p out
           python -u tools/make_audio.py \
             "https://adapted-classics.webloyt.cloud/$BOOK/" \
-            "$CHAPTERS" "$PARTS" voice.onnx out existing \
-            "${{ matrix.shard }}/8" | tee summary.txt
+            "$CHAPTERS" "$PARTS" "adapt=adapt.onnx orig=orig.onnx" out existing \
+            "${{ matrix.shard }}/16" | tee summary.txt
           { echo '```'; cat summary.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       - name: Upload to the audio release
         if: always()

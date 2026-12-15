@@ -1,13 +1,14 @@
 """Record chapters as MP3 with the Piper neural voice.
 
 Usage:
-  python make_audio.py <book_url> <chapters> <parts> <piper_model.onnx> <out_dir> [existing_dir] [shard/shards]
+  python make_audio.py <book_url> <chapters> <parts> <voices> <out_dir> [existing_dir] [shard/shards]
 
   book_url   e.g. https://adapted-classics.webloyt.cloud/dom-casmurro/
   chapters   "all" (every chapter in the book's contents) or numbers like "1 2 3"
   parts      "adapt", "orig" or "adapt orig"
+  voices     a Piper model (.onnx) for every part, or one per part: "adapt=pt.onnx orig=en.onnx"
   existing_dir  optional folder with .json files from an earlier run; chapters whose text
-                has not changed since then are skipped
+                and recording settings have not changed since then are skipped
   shard/shards  e.g. 2/8: only handle every 8th chapter starting with the 3rd, so several
                 machines can share a book
 
@@ -29,6 +30,9 @@ import wave
 from bs4 import BeautifulSoup
 
 SILENCE = 0.6  # seconds between paragraphs
+BITRATE = "96k"
+# Change this whenever the sound changes (bitrate, voice settings), so every chapter is recorded again.
+AUDIO_VERSION = "2-96k"
 HEADERS = {"User-Agent": "AdaptedClassicsAudio/1.0"}
 
 
@@ -59,18 +63,17 @@ def paragraphs(soup, part):
     return out
 
 
-_voice = None
+_voices = {}
 
 
 def synthesize(text, model, path):
-    """Writes one paragraph as WAV. Loads the voice once and keeps it for the next paragraph."""
-    global _voice
+    """Writes one paragraph as WAV. Loads each voice once and keeps it for the next paragraph."""
     try:
-        if _voice is None:
+        if model not in _voices:
             from piper.voice import PiperVoice
-            _voice = PiperVoice.load(model)
+            _voices[model] = PiperVoice.load(model)
         with wave.open(path, "wb") as w:
-            _voice.synthesize(text, w, length_scale=1.08, sentence_silence=0.35)
+            _voices[model].synthesize(text, w, length_scale=1.08, sentence_silence=0.35)
         return
     except (ImportError, TypeError, AttributeError) as e:
         print(f"(Piper Python API unavailable: {e}; using the command line)")
@@ -107,12 +110,14 @@ def record(texts, model, mp3):
                 f.write(f"file '{silence}'\n")
             f.write(f"file '{path}'\n")
     subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", listing,
-                    "-ac", "1", "-codec:a", "libmp3lame", "-b:a", "48k", mp3], check=True)
+                    "-ac", "1", "-codec:a", "libmp3lame", "-b:a", BITRATE, mp3], check=True)
     return timings, round(t - SILENCE, 2)
 
 
 def main():
-    book_url, chapters, parts, model, out_dir = sys.argv[1:6]
+    book_url, chapters, parts, voices, out_dir = sys.argv[1:6]
+    models = dict(v.split("=", 1) for v in voices.split() if "=" in v)
+    default_model = next((v for v in voices.split() if "=" not in v), None)
     existing = sys.argv[6] if len(sys.argv) > 6 and sys.argv[6] else None
     shard, shards = map(int, (sys.argv[7] if len(sys.argv) > 7 else "0/1").split("/"))
     if not book_url.endswith("/"):
@@ -138,15 +143,20 @@ def main():
             if existing:
                 try:
                     with open(os.path.join(existing, name + ".json")) as f:
-                        if json.load(f).get("text_hash") == digest:
+                        old = json.load(f)
+                        if old.get("text_hash") == digest and old.get("audio_version") == AUDIO_VERSION:
                             print(f"skip {name}: unchanged")
                             continue
                 except (OSError, ValueError):
                     pass
+            model = models.get(part, default_model)
+            if model is None:
+                sys.exit(f"No voice given for part {part!r}")
             mp3 = os.path.join(out_dir, name + ".mp3")
             timings, duration = record(texts, model, mp3)
             with open(os.path.join(out_dir, name + ".json"), "w") as f:
-                json.dump({"source": url, "part": part, "text_hash": digest, "duration": duration,
+                json.dump({"source": url, "part": part, "text_hash": digest,
+                           "audio_version": AUDIO_VERSION, "duration": duration,
                            "paragraphs": timings}, f, ensure_ascii=False, indent=1)
             size = os.path.getsize(mp3)
             total_bytes += size

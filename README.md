@@ -19,13 +19,13 @@ The app reads the website directly, so new books and chapters appear without an 
 ## Recorded audio
 
 The **Make chapter audio** workflow (Actions → Make chapter audio → Run workflow) records chapters with the
-free [Piper](https://github.com/rhasspy/piper) neural voice, on 8 machines in parallel, and publishes them to the release `audio-<book>`:
+free [Piper](https://github.com/rhasspy/piper) neural voices (96 kbps MP3), on 16 machines in parallel, and publishes them to the release `audio-<book>`:
 `chapter-001-adapt.mp3` plus `chapter-001-adapt.json` with each paragraph's start and end time.
 
 - `chapters`: `all` or numbers like `1 2 3`. Unpublished chapters are skipped, and so are chapters whose
   text has not changed since they were last recorded, so re-running `all` after editing the site only
   records what changed.
-- `parts`: `adapt`, `orig` or both. `voice`: any voice from huggingface.co/rhasspy/piper-voices.
+- `parts`: `adapt`, `orig` or both. `adapt_voice` / `orig_voice`: any voice from huggingface.co/rhasspy/piper-voices; left empty, each book gets a default (Portuguese, Russian, or English for the War of the Worlds original) set in `audio.yml`. Raising `AUDIO_VERSION` in `tools/make_audio.py` re-records everything on the next run.
 
 Run it again after changing the site; it records only new and edited chapters.
 

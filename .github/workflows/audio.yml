@@ -77,21 +77,14 @@ jobs:
             curl -sSfL -o $v.onnx "$base.onnx"
             curl -sSfL -o $v.onnx.json "$base.onnx.json"
           done
-      - name: Fetch earlier recordings' timing files
-        run: |
-          for try in 1 2 3; do
-            rm -rf existing
-            gh release download "$TAG" -p "*.json" -D existing && break
-            sleep $((try * 15))
-          done
-          mkdir -p existing
       - name: Record
         shell: bash
         run: |
           mkdir -p out
           python -u tools/make_audio.py \
             "https://adapted-classics.webloyt.cloud/$BOOK/" \
-            "$CHAPTERS" "$PARTS" "adapt=adapt.onnx orig=orig.onnx" out existing \
+            "$CHAPTERS" "$PARTS" "adapt=adapt.onnx orig=orig.onnx" out \
+            "https://github.com/${{ github.repository }}/releases/download/$TAG" \
             "${{ matrix.shard }}/16" | tee summary.txt
           { echo '```'; cat summary.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       - name: Upload to the audio release

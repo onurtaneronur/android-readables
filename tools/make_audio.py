@@ -7,7 +7,8 @@ Usage:
   chapters   "all" (every chapter in the book's contents) or numbers like "1 2 3"
   parts      "adapt", "orig" or "adapt orig"
   voices     a Piper model (.onnx) for every part, or one per part: "adapt=pt.onnx orig=en.onnx"
-  existing_dir  optional folder with .json files from an earlier run; chapters whose text
+  existing_dir  optional folder or release download URL with .json files from an earlier run
+                (the URL avoids the GitHub API and its rate limit); chapters whose text
                 and recording settings have not changed since then are skipped
   shard/shards  e.g. 2/8: only handle every 8th chapter starting with the 3rd, so several
                 machines can share a book
@@ -61,6 +62,17 @@ def paragraphs(soup, part):
             br.replace_with("\n")
         out.append(" ".join(p.get_text().split()))
     return out
+
+
+def earlier(existing, name):
+    """The timing file of an earlier recording, from a folder or a download URL; {} if none."""
+    try:
+        if existing.startswith("https://"):
+            return json.loads(get(existing.rstrip("/") + "/" + name + ".json"))
+        with open(os.path.join(existing, name + ".json")) as f:
+            return json.load(f)
+    except (OSError, ValueError, urllib.error.URLError):
+        return {}
 
 
 _voices = {}
@@ -141,14 +153,10 @@ def main():
                 continue
             digest = hashlib.sha256("\n".join(texts).encode("utf-8")).hexdigest()[:16]
             if existing:
-                try:
-                    with open(os.path.join(existing, name + ".json")) as f:
-                        old = json.load(f)
-                        if old.get("text_hash") == digest and old.get("audio_version") == AUDIO_VERSION:
-                            print(f"skip {name}: unchanged")
-                            continue
-                except (OSError, ValueError):
-                    pass
+                old = earlier(existing, name)
+                if old.get("text_hash") == digest and old.get("audio_version") == AUDIO_VERSION:
+                    print(f"skip {name}: unchanged")
+                    continue
             model = models.get(part, default_model)
             if model is None:
                 sys.exit(f"No voice given for part {part!r}")

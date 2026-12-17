@@ -47,6 +47,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -86,6 +87,8 @@ import com.adaptedclassics.reader.data.Repository
 import com.adaptedclassics.reader.data.Segment
 import com.adaptedclassics.reader.data.ViewMode
 import com.adaptedclassics.reader.data.WordEntry
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 
 private val TextSizes = listOf(0.85f, 1f, 1.15f, 1.3f, 1.5f, 1.75f)
 
@@ -159,6 +162,16 @@ fun ChapterScreen(
             }
         }
     }
+    LaunchedEffect(loaded) {
+        if (loaded == null) return@LaunchedEffect
+        // Go back to where the reader left this chapter, then keep remembering the place.
+        prefs.position(loaded.url)?.let { (item, offset) -> listState.scrollToItem(item, offset) }
+        snapshotFlow { listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset }
+            .collectLatest { (item, offset) ->
+                delay(500)
+                prefs.setPosition(loaded.url, item, offset)
+            }
+    }
     LaunchedEffect(narrator.current, narrator.speaking) {
         // Item 0 is the chapter heading; paragraph i is item i + 1.
         if (narrator.speaking && narrator.current >= 0) listState.animateScrollToItem(narrator.current + 1)
@@ -174,7 +187,11 @@ fun ChapterScreen(
     val hasNext = book != null && index < book.chapters.lastIndex
 
     Scaffold(
-        bottomBar = { if (loaded != null) ReadAloudBar(narrator, findingRecording, onRate = { prefs.speechRate = it }) },
+        bottomBar = { if (loaded != null) ReadAloudBar(
+                narrator, findingRecording, onRate = { prefs.speechRate = it },
+                // Nothing paused yet: start reading at the paragraph at the top of the screen.
+                firstVisible = { (listState.firstVisibleItemIndex - 1).coerceIn(0, loaded.pairs.lastIndex.coerceAtLeast(0)) },
+            ) },
         topBar = {
             TopAppBar(
                 title = {
@@ -572,7 +589,12 @@ private fun ParagraphPair.spokenText(mode: ViewMode): String {
 private val SpeechRates = listOf(0.6f, 0.8f, 1f, 1.2f)
 
 @Composable
-private fun ReadAloudBar(narrator: Narrator, findingRecording: Boolean, onRate: (Float) -> Unit) {
+private fun ReadAloudBar(
+    narrator: Narrator,
+    findingRecording: Boolean,
+    onRate: (Float) -> Unit,
+    firstVisible: () -> Int,
+) {
     val context = LocalContext.current
     Surface(color = MaterialTheme.colorScheme.surfaceContainer, tonalElevation = 3.dp) {
         Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 12.dp, vertical = 6.dp)) {
@@ -607,7 +629,13 @@ private fun ReadAloudBar(narrator: Narrator, findingRecording: Boolean, onRate: 
                     Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = "Previous paragraph")
                 }
                 FilledIconButton(
-                    onClick = { if (narrator.speaking) narrator.pause() else narrator.play() },
+                    onClick = {
+                        when {
+                            narrator.speaking -> narrator.pause()
+                            narrator.current < 0 -> narrator.play(firstVisible())
+                            else -> narrator.play()
+                        }
+                    },
                     enabled = narrator.ready || narrator.recorded,
                 ) {
                     if (narrator.speaking) {

@@ -24,6 +24,16 @@ class Prefs(context: Context) {
     fun setLastRead(bookUrl: String, chapterUrl: String) =
         sp.edit().putString("last:$bookUrl", chapterUrl).apply()
 
+    /** Where the reader was in a chapter: the list item at the top of the screen and how far it was scrolled. */
+    fun position(chapterUrl: String): Pair<Int, Int>? =
+        sp.getString("pos:$chapterUrl", null)?.split(",")?.let { parts ->
+            val item = parts.getOrNull(0)?.toIntOrNull() ?: return null
+            item to (parts.getOrNull(1)?.toIntOrNull() ?: 0)
+        }
+
+    fun setPosition(chapterUrl: String, item: Int, offset: Int) =
+        sp.edit().putString("pos:$chapterUrl", "$item,$offset").apply()
+
     fun readChapters(): Set<String> = sp.getStringSet("read", emptySet()).orEmpty().toSet()
 
     fun markRead(chapterUrl: String) =

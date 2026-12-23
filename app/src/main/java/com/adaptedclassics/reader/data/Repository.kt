@@ -1,6 +1,8 @@
 package com.adaptedclassics.reader.data
 
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -17,7 +19,7 @@ class NotPublishedException(url: String) : IOException("Not published yet: $url"
  * Loads pages from the site, network first, and keeps a copy of every page on the device
  * so that anything read once (or downloaded) can be read again offline.
  */
-class Repository(context: Context) {
+class Repository(private val context: Context) {
 
     private val root = File(context.filesDir, "site")
     private val books = ConcurrentHashMap<String, BookDetail>()
@@ -27,15 +29,16 @@ class Repository(context: Context) {
     suspend fun library(refresh: Boolean = false): Library {
         if (!refresh) library?.let { return it }
         val url = SITE_URL + "index.html"
-        return SiteParser.library(fetch(url), url).also { library = it }
+        return SiteParser.library(fetch(url, isPage = { "class=\"card" in it }), url).also { library = it }
     }
 
     suspend fun book(url: String, refresh: Boolean = false): BookDetail {
         if (!refresh) books[url]?.let { return it }
-        return SiteParser.book(fetch(url), url).also { books[url] = it }
+        return SiteParser.book(fetch(url, isPage = { "toc" in it }), url).also { books[url] = it }
     }
 
-    suspend fun chapter(url: String): Chapter = SiteParser.chapter(fetch(url), url)
+    suspend fun chapter(url: String): Chapter =
+        SiteParser.chapter(fetch(url, isPage = { "parallel" in it }, chapter = true), url)
 
     fun isCached(url: String): Boolean = cacheFile(url).exists()
 
@@ -47,7 +50,7 @@ class Repository(context: Context) {
         val missing = mutableSetOf<String>()
         book.chapters.forEachIndexed { i, ref ->
             try {
-                fetch(ref.url)
+                fetch(ref.url, isPage = { "parallel" in it }, chapter = true)
             } catch (e: NotPublishedException) {
                 missing += ref.url
             } catch (e: IOException) {
@@ -58,34 +61,56 @@ class Repository(context: Context) {
         return missing
     }
 
-    private suspend fun fetch(url: String): String = withContext(Dispatchers.IO) {
-        val file = cacheFile(url)
-        try {
-            val conn = (URL(url).openConnection() as HttpURLConnection).apply {
-                connectTimeout = 10_000
-                readTimeout = 20_000
-                setRequestProperty("User-Agent", "AdaptedClassicsAndroid/1.0")
-            }
+    /**
+     * Returns the page from the site, or the copy on the device when the site cannot be reached.
+     * Without a working connection the copy is used straight away, without waiting for a timeout.
+     * [isPage] checks that the answer really is the site's page (and not, say, a Wi-Fi login page)
+     * before it replaces the copy. Only a chapter is treated as unpublished when the site says 404.
+     */
+    private suspend fun fetch(url: String, isPage: (String) -> Boolean, chapter: Boolean = false): String =
+        withContext(Dispatchers.IO) {
+            val file = cacheFile(url)
+            val saved = { if (file.exists()) file.readText() else null }
+            // No working connection: use the copy at once instead of waiting for a timeout.
+            // (With no copy, still try: some networks are wrongly reported as not working.)
+            if (!online()) saved()?.let { return@withContext it }
             try {
-                val code = conn.responseCode
-                if (code == HttpURLConnection.HTTP_NOT_FOUND) {
-                    file.delete()
-                    throw NotPublishedException(url)
+                val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 8_000
+                    readTimeout = 15_000
+                    setRequestProperty("User-Agent", "AdaptedClassicsAndroid/1.0")
                 }
-                if (code !in 200..299) throw IOException("HTTP $code for $url")
-                val text = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
-                file.parentFile?.mkdirs()
-                file.writeText(text)
-                text
-            } finally {
-                conn.disconnect()
+                try {
+                    val code = conn.responseCode
+                    if (code == HttpURLConnection.HTTP_NOT_FOUND && chapter) {
+                        file.delete()
+                        throw NotPublishedException(url)
+                    }
+                    if (code !in 200..299) throw IOException("HTTP $code for $url")
+                    val text = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+                    if (!isPage(text)) throw IOException("Unexpected page for $url")
+                    file.parentFile?.mkdirs()
+                    val tmp = File(file.path + ".tmp")
+                    tmp.writeText(text)
+                    tmp.renameTo(file)
+                    text
+                } finally {
+                    conn.disconnect()
+                }
+            } catch (e: NotPublishedException) {
+                throw e
+            } catch (e: Exception) {
+                saved() ?: throw (e as? IOException ?: IOException(e))
             }
-        } catch (e: NotPublishedException) {
-            throw e
-        } catch (e: IOException) {
-            if (file.exists()) file.readText() else throw e
         }
-    }
+
+    /** True when the phone has a connection that can reach the internet. */
+    private fun online(): Boolean = runCatching {
+        val cm = context.getSystemService(ConnectivityManager::class.java)
+        val caps = cm.getNetworkCapabilities(cm.activeNetwork) ?: return false
+        caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+    }.getOrDefault(true)
 
     private fun cacheFile(url: String): File {
         val path = URI(url).path.orEmpty().trimStart('/').ifEmpty { "index.html" }
